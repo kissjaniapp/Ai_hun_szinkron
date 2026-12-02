@@ -10,3 +10,8 @@ dist/
 __pycache__/
 
 Profiles/
+
+Runtime/
+ffmpeg/
+dist-launcher/
+telepites.log
