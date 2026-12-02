@@ -73,7 +73,15 @@ def work():
             mode_file.write_text("cuda" if gpu_requested else "cpu")
             marker.write_text(digest)
         q.put(("status","Program indítása…"))
-        subprocess.Popen([str(RUNTIME/"pythonw.exe"),str(BASE/"app.py")],cwd=BASE,env=env,creationflags=subprocess.CREATE_NO_WINDOW)
+        child_env = env.copy()
+        for key in list(child_env):
+            if key.startswith("_PYI_") or key == "_MEIPASS2":
+                child_env.pop(key, None)
+        child_env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+        import ctypes
+        if os.name == "nt":
+            ctypes.windll.kernel32.SetDllDirectoryW(None)
+        subprocess.Popen([str(RUNTIME/"pythonw.exe"),str(BASE/"app.py")],cwd=BASE,env=child_env,creationflags=subprocess.CREATE_NO_WINDOW)
         q.put(("done",""))
     except Exception as e:
         q.put(("error",str(e)))
