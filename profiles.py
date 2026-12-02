@@ -7,7 +7,7 @@ import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 
 def extract(source, start, duration, target):
-    subprocess.run(["ffmpeg","-nostdin","-loglevel","error","-y","-ss",str(start),"-i",str(source),"-t",str(duration),"-vn","-ac","1","-ar","16000",str(target)],check=True)
+    subprocess.run(["ffmpeg","-nostdin","-loglevel","error","-y","-ss",str(start),"-i",str(source),"-t",str(duration),"-vn","-ac","1","-ar","16000",str(target)],check=True,creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
 
 def embedding(path, start=0, end=None):
     import numpy as np
