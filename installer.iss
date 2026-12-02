@@ -2,14 +2,14 @@
 SetupIconFile=assets\app.ico
 UninstallDisplayIcon={app}\AI_Szinkron_Fordito.exe
 AppName=AI Szinkron Fordito
-AppVersion=0.4.2
+AppVersion=0.5.0
 DefaultDirName=D:\Ai_szinkron_program
 DisableDirPage=no
 UsePreviousAppDir=yes
 DefaultGroupName=AI Szinkron Fordito
 PrivilegesRequired=lowest
 OutputDir=dist
-OutputBaseFilename=AI_Szinkron_Fordito_v0.4.2_Setup
+OutputBaseFilename=AI_Szinkron_Fordito_v0.5.0_Setup
 Compression=lzma2
 SolidCompression=yes
 [Files]
