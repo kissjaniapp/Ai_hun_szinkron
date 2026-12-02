@@ -12,6 +12,7 @@ import time
 import sys
 from profiles import choose_reference, profile_dialog
 from voice_library import library_dialog
+from timing import speech_window, tempo_plan, equivalent_candidates
 
 ROOT = pathlib.Path(os.environ.get("AI_SZINKRON_ROOT", str(pathlib.Path(os.environ.get("LOCALAPPDATA", str(pathlib.Path.home()))) / "AI_Szinkron")))
 CACHE = ROOT / "Cache"
@@ -96,8 +97,9 @@ def dub(source, target, lang, reference, gpu, log, profiles=None, sample_start=0
                 remaining = elapsed / i * (len(segments)-i) if i else 0
                 progress("Fordítás és hanggenerálás", 45 + 50*i/len(segments), f"{i} / {len(segments)} szakasz · becsült hátralévő: {remaining/60:.1f} perc" if i else f"0 / {len(segments)} szakasz")
                 start = max(cursor, round(seg.start * sr))
-                end = min(round(total * sr), round(seg.end * sr))
-                if end - start < sr // 4 or not seg.text.strip():
+                next_start = segments[i+1].start if i+1 < len(segments) else None
+                end, limit = speech_window(start, seg.end, next_start, round(total * sr), sr)
+                if not seg.text.strip():
                     continue
                 inputs = tok([seg.text], return_tensors="pt", padding=True, truncation=True).to(device)
                 with torch.inference_mode():
@@ -116,15 +118,33 @@ def dub(source, target, lang, reference, gpu, log, profiles=None, sample_start=0
                 fitted = d / "fit.wav"
                 tts.tts_to_file(text=hu, speaker_wav=str(sample), language="hu", file_path=str(raw))
                 length = sf.info(raw).duration
-                slot = (end-start)/sr
-                ratio = max(0.5, min(2.0, length/slot))
-                if length / ratio > slot + 0.1:
-                    log("Figyelem: a magyar mondat hosszabb az eredeti időablaknál.")
+                slot = max(0.001, (end-start)/sr)
+                available = max(0.001, (limit-start)/sr)
+                ratio, expected = tempo_plan(length, slot, available)
+                if expected > available + 0.05:
+                    with torch.inference_mode():
+                        variants = tok.batch_decode(translator.generate(**inputs, max_new_tokens=256, num_beams=4, num_return_sequences=4, length_penalty=0.7), skip_special_tokens=True)
+                    candidate_file = d / "candidate.wav"
+                    for candidate in equivalent_candidates(hu, variants)[:2]:
+                        tts.tts_to_file(text=candidate, speaker_wav=str(sample), language="hu", file_path=str(candidate_file))
+                        candidate_length = sf.info(candidate_file).duration
+                        if 0 < candidate_length < length:
+                            candidate_file.replace(raw)
+                            length = candidate_length
+                            hu = candidate
+                            ratio, expected = tempo_plan(length, slot, available)
+                            log("Rövidebb fordítási változat: " + hu)
+                        if expected <= available + 0.05:
+                            break
+                if expected > available + 0.05:
+                    log(f"Időzítési eltérés: a teljes mondat megmarad, várható csúszás {expected-available:.2f} mp.")
+                elif expected > slot + 0.05:
+                    log("A következő megszólalás előtti szünet felhasználva.")
                 run("-i", raw, "-af", f"atempo={ratio}", "-ar", sr, "-ac", 1, fitted)
                 data, _ = sf.read(fitted, dtype="float32")
                 silence(start-cursor)
-                stream.write(data[:end-start])
-                cursor = start + min(len(data), end-start)
+                stream.write(data)
+                cursor = start + len(data)
             silence(max(0, round(total*sr)-cursor))
         progress("MKV mentése", None, "Időzített hangsáv és videó egyesítése")
         log("MKV mentése: eredeti és magyar hangsáv...")
@@ -139,7 +159,7 @@ def main():
     root = tk.Tk()
     if (ROOT / "app.ico").is_file():
         root.iconbitmap(default=str(ROOT / "app.ico"))
-    root.title("AI Szinkron Fordító – v0.5.0 kísérleti")
+    root.title("AI Szinkron Fordító – v0.5.1 kísérleti")
     root.geometry("960x850")
     frame = ttk.Frame(root, padding=16)
     frame.pack(fill="both", expand=True)
