@@ -8,3 +8,5 @@ Cache/
 *.exe
 dist/
 __pycache__/
+
+Profiles/
