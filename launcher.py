@@ -80,7 +80,7 @@ def work():
             execute(["-m","pip","install","--no-deps","resemblyzer==0.1.4"])
             # Resemblyzer declares the original webrtcvad distribution; the Windows wheel provides the same import.
             execute(["-c","import webrtcvad; webrtcvad.Vad(2)"])
-            execute(["-c","import torch, torchaudio, faster_whisper, transformers, TTS, resemblyzer, soundfile"])
+            execute(["-c","import torch, torchaudio, faster_whisper, transformers, TTS, resemblyzer, soundfile, demucs"])
             if gpu_requested:
                 execute(["-c","import torch, ctranslate2; assert torch.cuda.is_available(), \"CUDA not available\"; torch.zeros(1,device=\"cuda\"); assert ctranslate2.get_cuda_device_count()>0; print(torch.cuda.get_device_name(0))"])
             mode_file.write_text("cuda" if gpu_requested else "cpu")
