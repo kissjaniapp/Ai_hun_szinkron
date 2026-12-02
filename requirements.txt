@@ -5,3 +5,5 @@ sentencepiece
 sacremoses
 soundfile
 numpy<2.3
+
+resemblyzer==0.1.4
