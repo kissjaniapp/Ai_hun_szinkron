@@ -46,12 +46,14 @@ def work():
         if not PY.is_file() or not (BASE/"ffmpeg"/"ffmpeg.exe").is_file():
             raise RuntimeError("Hiányos telepítés: Runtime vagy FFmpeg nem található.")
         marker=RUNTIME / "installed.sha"
-        digest=hashlib.sha256(REQ.read_bytes()).hexdigest()
+        digest=hashlib.sha256(REQ.read_bytes() + b"windows-wheel-v1").hexdigest()
         if not marker.exists() or marker.read_text()!=digest:
             q.put(("status","AI-összetevők telepítése (első indítás)…"))
             execute(["-m","pip","install","--no-cache-dir","torch==2.6.0","torchaudio==2.6.0","--index-url","https://download.pytorch.org/whl/cpu"])
             execute(["-m","pip","install","--no-cache-dir","-r",str(REQ)])
-            execute(["-m","pip","check"])
+            execute(["-m","pip","install","--no-deps","resemblyzer==0.1.4"])
+            # Resemblyzer declares the original webrtcvad distribution; the Windows wheel provides the same import.
+            execute(["-c","import webrtcvad; webrtcvad.Vad(2)"])
             execute(["-c","import torch, torchaudio, faster_whisper, transformers, TTS, resemblyzer, soundfile"])
             marker.write_text(digest)
         q.put(("status","Program indítása…"))
