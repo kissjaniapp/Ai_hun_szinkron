@@ -107,7 +107,7 @@ def dub(source, target, lang, reference, gpu, log, profiles=None):
 
 def main():
     root = tk.Tk()
-    root.title("AI Szinkron Fordító – v0.4.0 kísérleti")
+    root.title("AI Szinkron Fordító – v0.4.1 kísérleti")
     root.geometry("900x700")
     frame = ttk.Frame(root, padding=16)
     frame.pack(fill="both", expand=True)
