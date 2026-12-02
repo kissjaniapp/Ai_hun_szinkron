@@ -1,18 +1,24 @@
 [Setup]
 AppName=AI Szinkron Fordito
-AppVersion=0.2.0
-DefaultDirName=D:\Ai_szinkron
+AppVersion=0.3.0
+DefaultDirName=D:\Ai_szinkron_program
 DefaultGroupName=AI Szinkron Fordito
 PrivilegesRequired=lowest
 OutputDir=dist
-OutputBaseFilename=AI_Szinkron_Fordito_v0.2.0_Setup
+OutputBaseFilename=AI_Szinkron_Fordito_v0.3.0_Setup
 Compression=lzma2
 SolidCompression=yes
 [Files]
+Source: "dist-launcher\AI_Szinkron_Fordito.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "Runtime\*"; DestDir: "{app}\Runtime"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "ffmpeg\*"; DestDir: "{app}\ffmpeg"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "profiles.py"; DestDir: "{app}"; Flags: ignoreversion
 Source: "app.py"; DestDir: "{app}"; Flags: ignoreversion
 Source: "requirements.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "start.bat"; DestDir: "{app}"; Flags: ignoreversion
 [Icons]
-Name: "{group}\AI Szinkron Fordito"; Filename: "{app}\start.bat"; WorkingDir: "{app}"
-Name: "{userdesktop}\AI Szinkron Fordito"; Filename: "{app}\start.bat"; WorkingDir: "{app}"
+Name: "{group}\AI Szinkron Fordito"; Filename: "{app}\AI_Szinkron_Fordito.exe"; WorkingDir: "{app}"
+Name: "{userdesktop}\AI Szinkron Fordito"; Filename: "{app}\AI_Szinkron_Fordito.exe"; WorkingDir: "{app}"
+
+[Run]
+Filename: "{app}\AI_Szinkron_Fordito.exe"; Description: "AI Szinkron Fordito inditasa"; Flags: nowait postinstall skipifsilent
