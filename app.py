@@ -1,0 +1,147 @@
+import os
+import pathlib
+import tempfile
+import subprocess
+import threading
+import tkinter as tk
+from tkinter import ttk, filedialog, messagebox
+import queue
+import wave
+
+ROOT = pathlib.Path(os.environ.get("LOCALAPPDATA", str(pathlib.Path.home()))) / "AI_Szinkron"
+ROOT.mkdir(parents=True, exist_ok=True)
+os.environ.setdefault("HF_HOME", str(ROOT / "models"))
+os.environ.setdefault("TTS_HOME", str(ROOT / "models"))
+MODEL = "tts_models/multilingual/multi-dataset/xtts_v2"
+
+def run(*args):
+    subprocess.run(["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y", *map(str,args)], check=True)
+
+def dub(source, target, lang, reference, gpu, log):
+    import torch
+    import numpy as np
+    import soundfile as sf
+    from faster_whisper import WhisperModel
+    from transformers import MarianMTModel, MarianTokenizer
+    from TTS.api import TTS
+    device = "cuda" if gpu and torch.cuda.is_available() else "cpu"
+    log("Eszköz: " + device)
+    with tempfile.TemporaryDirectory(prefix="dub-", dir=ROOT) as folder:
+        d = pathlib.Path(folder)
+        audio = d / "input.wav"
+        run("-i", source, "-map", "0:a:0", "-ac", "1", "-ar", "16000", audio)
+        log("Beszédfelismerés...")
+        whisper = WhisperModel("small", device="cpu", compute_type="int8")
+        segments, info = whisper.transcribe(str(audio), language=lang, vad_filter=True)
+        segments = list(segments)
+        if not segments:
+            raise RuntimeError("Nem található beszéd.")
+        if info.language not in ("ja", "en"):
+            raise RuntimeError("Csak angol és japán bemenet támogatott.")
+        del whisper
+        mid = "Helsinki-NLP/opus-mt-" + info.language + "-hu"
+        log("Fordítómodell betöltése...")
+        tok = MarianTokenizer.from_pretrained(mid)
+        translator = MarianMTModel.from_pretrained(mid).eval()
+        log("Hangmodell betöltése...")
+        tts = TTS(MODEL).to(device)
+        if "hu" not in tts.languages:
+            raise RuntimeError("A letöltött modell nem támogatja a magyar nyelvet.")
+        sr = 24000
+        # A hangsáv mérete a film hosszával arányos, lemezre írjuk.
+        out = d / "dub.wav"
+        ref = d / "ref.wav"
+        cursor = 0
+        with wave.open(str(audio), "rb") as wav:
+            total = wav.getnframes() / wav.getframerate()
+        with sf.SoundFile(out, mode="w", samplerate=sr, channels=1, subtype="PCM_16") as stream:
+            def silence(count):
+                while count > 0:
+                    n = min(count, sr * 10)
+                    stream.write(np.zeros(n, dtype=np.float32))
+                    count -= n
+            for i, seg in enumerate(segments):
+                start = max(cursor, round(seg.start * sr))
+                end = min(round(total * sr), round(seg.end * sr))
+                if end - start < sr // 4 or not seg.text.strip():
+                    continue
+                inputs = tok([seg.text], return_tensors="pt", padding=True, truncation=True)
+                with torch.inference_mode():
+                    hu = tok.batch_decode(translator.generate(**inputs, max_new_tokens=256), skip_special_tokens=True)[0]
+                log(f"{i+1}/{len(segments)}: {hu}")
+                if not hu.strip():
+                    continue
+                if reference:
+                    sample = reference
+                else:
+                    # Az adott beszédszakasz hangja: nem garantáltan tiszta vagy egyetlen beszélő.
+                    duration = min(12, max(3, seg.end-seg.start))
+                    run("-ss", max(0, seg.start), "-i", audio, "-t", duration, "-ar", "24000", ref)
+                    sample = str(ref)
+                raw = d / "line.wav"
+                fitted = d / "fit.wav"
+                tts.tts_to_file(text=hu, speaker_wav=str(sample), language="hu", file_path=str(raw))
+                length = sf.info(raw).duration
+                slot = (end-start)/sr
+                ratio = max(0.5, min(2.0, length/slot))
+                run("-i", raw, "-af", f"atempo={ratio}", "-ar", sr, "-ac", 1, fitted)
+                data, _ = sf.read(fitted, dtype="float32")
+                silence(start-cursor)
+                stream.write(data[:end-start])
+                cursor = start + min(len(data), end-start)
+            silence(max(0, round(total*sr)-cursor))
+        log("MKV mentése: eredeti és magyar hangsáv...")
+        run("-i", source, "-i", out, "-map", "0:v:0", "-map", "0:a:0", "-map", "1:a:0",
+            "-c:v", "copy", "-c:a", "aac", "-b:a", "160k",
+            "-metadata:s:a:1", "language=hun", "-metadata:s:a:1", "title=AI magyar",
+            "-disposition:a:0", "0", "-disposition:a:1", "default", target)
+        log("Elkészült: " + str(target))
+
+def main():
+    root = tk.Tk()
+    root.title("AI Szinkron Fordító – v0.1.0 kísérleti")
+    root.geometry("800x550")
+    frame = ttk.Frame(root, padding=16)
+    frame.pack(fill="both", expand=True)
+    source, target, ref = (tk.StringVar() for _ in range(3))
+    lang = tk.StringVar(value="en")
+    gpu = tk.BooleanVar(value=True)
+    consent = tk.BooleanVar()
+    def field(label, var, choose):
+        row = ttk.Frame(frame); row.pack(fill="x", pady=5)
+        ttk.Label(row, text=label, width=23).pack(side="left")
+        ttk.Entry(row, textvariable=var).pack(side="left", fill="x", expand=True)
+        ttk.Button(row, text="Tallózás", command=lambda: var.set(choose() or var.get())).pack(side="left")
+    field("Eredeti film", source, lambda: filedialog.askopenfilename())
+    field("Kimeneti MKV", target, lambda: filedialog.asksaveasfilename(defaultextension=".mkv"))
+    field("Magyar hangminta (opció)", ref, lambda: filedialog.askopenfilename(filetypes=[("Hang", "*.wav *.mp3 *.flac")]))
+    ttk.Label(frame, text="Forrásnyelv").pack(anchor="w")
+    ttk.Combobox(frame, textvariable=lang, values=["en","ja"], state="readonly").pack(anchor="w")
+    ttk.Checkbutton(frame, text="GPU használata, ha elérhető", variable=gpu).pack(anchor="w")
+    ttk.Checkbutton(frame, text="Jogosult vagyok a hangok felhasználására; elfogadtam a modell licenceit.", variable=consent).pack(anchor="w")
+    ttk.Label(frame, text="Kísérleti: a magyar sáv csak beszédet tartalmaz; az eredeti hangsáv külön megmarad.", wraplength=740).pack(anchor="w")
+    logbox = tk.Text(frame, height=12); logbox.pack(fill="both", expand=True)
+    messages = queue.Queue()
+    def poll():
+        while not messages.empty():
+            kind, msg = messages.get()
+            logbox.insert("end", msg+"\n"); logbox.see("end")
+            if kind == "done": button.config(state="normal")
+        root.after(100,poll)
+    def start():
+        s,t,r = source.get(),target.get(),ref.get()
+        if not consent.get() or not pathlib.Path(s).is_file() or not t.lower().endswith(".mkv") or pathlib.Path(s).resolve()==pathlib.Path(t).resolve() or (r and not pathlib.Path(r).is_file()):
+            messagebox.showerror("Hiba", "Ellenőrizd a filmfájlt, a külön MKV kimenetet, a hangmintát és az engedélyt."); return
+        if pathlib.Path(t).exists() and not messagebox.askyesno("Felülírás", "Felülírható a kimenet?"): return
+        l,g = lang.get(),gpu.get()
+        button.config(state="disabled")
+        def worker():
+            try: dub(s,t,l,r,g,lambda x:messages.put(("log",x)))
+            except Exception as e: messages.put(("log","Hiba: "+str(e)))
+            finally: messages.put(("done","Feldolgozás vége."))
+        threading.Thread(target=worker,daemon=True).start()
+    button = ttk.Button(frame,text="Szinkronizálás indítása",command=start); button.pack(pady=8)
+    poll(); root.mainloop()
+
+if __name__ == "__main__":
+    main()
