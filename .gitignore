@@ -1,0 +1,10 @@
+.venv/
+Models/
+Cache/
+*.wav
+*.mkv
+*.mp4
+*.mp3
+*.exe
+dist/
+__pycache__/
