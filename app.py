@@ -124,7 +124,22 @@ def main():
     profile = tk.StringVar(value=str(ROOT / "Profiles" / "library.json") if (ROOT / "Profiles" / "library.json").exists() else "")
     lang = tk.StringVar(value="en")
     gpu = tk.BooleanVar(value=True)
-    consent = tk.BooleanVar()
+    acceptance = ROOT / "accepted_terms_v1.txt"
+    terms = "AI Szinkron Fordító – hangfelhasználás és modelllicenc v1"
+    try:
+        accepted = acceptance.read_text(encoding="utf-8").strip() == terms
+    except OSError:
+        accepted = False
+    if not accepted:
+        accepted = messagebox.askyesno("Első indítás – felhasználási feltételek", "Csak olyan hangmintát használj, amelynek felhasználására jogosult vagy. Az XTTS-v2 modell licence: https://huggingface.co/coqui/XTTS-v2/blob/main/LICENSE.txt\n\nElolvastad és elfogadod a modell licencfeltételeit, és vállalod a jogszerű hangfelhasználást?", parent=root)
+        if not accepted:
+            root.destroy()
+            return
+        try:
+            acceptance.write_text(terms, encoding="utf-8")
+        except OSError as exc:
+            messagebox.showwarning("Beállítás mentése", "Az elfogadás nem menthető: " + str(exc), parent=root)
+    consent = tk.BooleanVar(value=accepted)
     def field(label, var, choose):
         row = ttk.Frame(frame); row.pack(fill="x", pady=5)
         ttk.Label(row, text=label, width=23).pack(side="left")
@@ -146,7 +161,6 @@ def main():
     ttk.Label(frame, text="Forrásnyelv").pack(anchor="w")
     ttk.Combobox(frame, textvariable=lang, values=["en","ja"], state="readonly").pack(anchor="w")
     ttk.Checkbutton(frame, text="GPU használata, ha CUDA futtatókörnyezet telepítve van", variable=gpu).pack(anchor="w")
-    ttk.Checkbutton(frame, text="Jogosult vagyok a hangok felhasználására; elfogadtam a modell licenceit.", variable=consent).pack(anchor="w")
     ttk.Label(frame, text="Kísérleti: a magyar sáv csak beszédet tartalmaz; az eredeti hangsáv külön megmarad.", wraplength=740).pack(anchor="w")
     logbox = tk.Text(frame, height=12); logbox.pack(fill="both", expand=True)
     messages = queue.Queue()
