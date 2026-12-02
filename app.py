@@ -9,6 +9,7 @@ import queue
 import wave
 import json
 from profiles import choose_reference, profile_dialog
+from voice_library import library_dialog
 
 ROOT = pathlib.Path(os.environ.get("AI_SZINKRON_ROOT", str(pathlib.Path(os.environ.get("LOCALAPPDATA", str(pathlib.Path.home()))) / "AI_Szinkron")))
 CACHE = ROOT / "Cache"
@@ -82,10 +83,7 @@ def dub(source, target, lang, reference, gpu, log, profiles=None):
                 elif reference:
                     sample = reference
                 else:
-                    # Az adott beszédszakasz hangja: nem garantáltan tiszta vagy egyetlen beszélő.
-                    duration = min(12, seg.end-seg.start)
-                    run("-ss", max(0, seg.start), "-i", audio, "-t", duration, "-ar", "24000", ref)
-                    sample = str(ref)
+                    raise RuntimeError("Nincs alapértelmezett magyar hang. Válassz hangot az adatbázisban vagy adj meg magyar mintát.")
                 raw = d / "line.wav"
                 fitted = d / "fit.wav"
                 tts.tts_to_file(text=hu, speaker_wav=str(sample), language="hu", file_path=str(raw))
@@ -109,12 +107,12 @@ def dub(source, target, lang, reference, gpu, log, profiles=None):
 
 def main():
     root = tk.Tk()
-    root.title("AI Szinkron Fordító – v0.3.0 kísérleti")
-    root.geometry("850x650")
+    root.title("AI Szinkron Fordító – v0.4.0 kísérleti")
+    root.geometry("900x700")
     frame = ttk.Frame(root, padding=16)
     frame.pack(fill="both", expand=True)
     source, target, ref = (tk.StringVar() for _ in range(3))
-    profile = tk.StringVar()
+    profile = tk.StringVar(value=str(ROOT / "Profiles" / "library.json") if (ROOT / "Profiles" / "library.json").exists() else "")
     lang = tk.StringVar(value="en")
     gpu = tk.BooleanVar(value=True)
     consent = tk.BooleanVar()
@@ -128,6 +126,7 @@ def main():
     field("Magyar hangminta (opció)", ref, lambda: filedialog.askopenfilename(filetypes=[("Hang", "*.wav *.mp3 *.flac")]))
     field("Hangprofil gyűjtemény", profile, lambda: filedialog.askopenfilename(filetypes=[("Profil", "*.json")]))
     ttk.Button(frame, text="Magyar hangprofil készítése két filmből", command=lambda: profile_dialog(root, ROOT, consent.get(), profile)).pack(anchor="w")
+    ttk.Button(frame, text="Videó hangelemzése / Szinkronhang-adatbázis / Tesztelő", command=lambda: library_dialog(root, ROOT, consent.get(), profile, ref)).pack(anchor="w", pady=5)
     ttk.Label(frame, text="Forrásnyelv").pack(anchor="w")
     ttk.Combobox(frame, textvariable=lang, values=["en","ja"], state="readonly").pack(anchor="w")
     ttk.Checkbutton(frame, text="GPU használata, ha CUDA futtatókörnyezet telepítve van", variable=gpu).pack(anchor="w")
@@ -150,6 +149,10 @@ def main():
         selected_profile = profile.get()
         try:
             profiles = json.loads(pathlib.Path(selected_profile).read_text(encoding="utf-8")) if selected_profile else None
+            if not r and profiles:
+                r = profiles.get("voices", {}).get(profiles.get("default"), "")
+            if not r or not pathlib.Path(r).is_file():
+                raise ValueError("Válassz alapértelmezett magyar hangot vagy adj meg magyar hangmintát.")
         except Exception as e:
             messagebox.showerror("Profilhiba", str(e)); return
         button.config(state="disabled")
