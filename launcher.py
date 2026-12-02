@@ -16,6 +16,8 @@ REQ = BASE / "requirements.txt"
 q = queue.Queue()
 root = tk.Tk()
 root.title("AI Szinkron Fordító – indítás")
+if (BASE / "app.ico").is_file():
+    root.iconbitmap(str(BASE / "app.ico"))
 root.geometry("640x350")
 ttk.Label(root, text="AI Szinkron Fordító", font=("Segoe UI", 19)).pack(pady=16)
 status = ttk.Label(root, text="Futtatókörnyezet ellenőrzése…")
