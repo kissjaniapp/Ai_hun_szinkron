@@ -24,12 +24,14 @@ jobs:
       - name: Build graphical launcher and bundle FFmpeg
         shell: pwsh
         run: |
-          python -m pip install pyinstaller imageio-ffmpeg
+          python -m pip install pyinstaller imageio-ffmpeg pillow
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           New-Item -ItemType Directory -Force ffmpeg
           $ff = python -c "import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())"
           Copy-Item $ff ffmpeg/ffmpeg.exe
-          python -m PyInstaller --noconfirm --onefile --windowed --name AI_Szinkron_Fordito --distpath dist-launcher launcher.py
+          python -c "from PIL import Image; Image.open('assets/app.png').convert('RGBA').save('assets/app.ico', sizes=[(16,16),(24,24),(32,32),(48,48),(64,64),(96,96)])"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m PyInstaller --noconfirm --onefile --windowed --icon assets/app.ico --name AI_Szinkron_Fordito --distpath dist-launcher launcher.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           .\Runtime\python.exe -c "import tkinter, pip; print('Runtime OK')"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -41,5 +43,5 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         with:
-          name: AI_Szinkron_Fordito_Setup_v0.4.1
+          name: AI_Szinkron_Fordito_Setup_v0.4.2
           path: dist/*.exe
