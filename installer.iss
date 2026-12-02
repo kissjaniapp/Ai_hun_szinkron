@@ -1,11 +1,11 @@
 [Setup]
 AppName=AI Szinkron Fordito
-AppVersion=0.4.0
+AppVersion=0.4.1
 DefaultDirName=D:\Ai_szinkron_program
 DefaultGroupName=AI Szinkron Fordito
 PrivilegesRequired=lowest
 OutputDir=dist
-OutputBaseFilename=AI_Szinkron_Fordito_v0.4.0_Setup
+OutputBaseFilename=AI_Szinkron_Fordito_v0.4.1_Setup
 Compression=lzma2
 SolidCompression=yes
 [Files]
