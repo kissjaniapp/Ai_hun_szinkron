@@ -8,6 +8,8 @@ from tkinter import ttk, filedialog, messagebox
 import queue
 import wave
 import json
+import time
+import sys
 from profiles import choose_reference, profile_dialog
 from voice_library import library_dialog
 
@@ -22,14 +24,19 @@ MODEL = "tts_models/multilingual/multi-dataset/xtts_v2"
 def run(*args):
     subprocess.run(["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y", *map(str,args)], check=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
-def dub(source, target, lang, reference, gpu, log, profiles=None, sample_start=0, sample_duration=30):
+def dub(source, target, lang, reference, gpu, log, profiles=None, sample_start=0, sample_duration=30, progress=lambda stage, pct, detail: None):
     import torch
     import numpy as np
     import soundfile as sf
     from faster_whisper import WhisperModel
     from transformers import MarianMTModel, MarianTokenizer
     from TTS.api import TTS
-    device = "cuda" if gpu and torch.cuda.is_available() else "cpu"
+    if gpu == "NVIDIA GPU" and not torch.cuda.is_available():
+        raise RuntimeError("A GPU módhoz CUDA-s PyTorch szükséges. Használd a GPU telepítése gombot, majd indítsd újra a programot.")
+    device = "cuda" if gpu != "CPU" and torch.cuda.is_available() else "cpu"
+    if device == "cuda":
+        torch.zeros(1, device="cuda")
+    progress("Hang előkészítése", None, "GPU: " + torch.cuda.get_device_name(0) if device == "cuda" else "CPU")
     log("Eszköz: " + device)
     with tempfile.TemporaryDirectory(prefix="dub-", dir=CACHE) as folder:
         d = pathlib.Path(folder)
@@ -43,9 +50,17 @@ def dub(source, target, lang, reference, gpu, log, profiles=None, sample_start=0
         audio = d / "input.wav"
         run("-i", source, "-map", "0:a:0", "-ac", "1", "-ar", "16000", audio)
         log("Beszédfelismerés...")
-        whisper = WhisperModel("small", device="cpu", compute_type="int8")
+        progress("Beszédfelismerés", None, "Whisper modell betöltése / letöltése")
+        # CTranslate2 needs CUDA 12 cuBLAS and cuDNN 9, provided by compatible PyTorch wheels on Windows.
+        whisper = WhisperModel("small", device=device, compute_type="float16" if device == "cuda" else "int8")
         segments, info = whisper.transcribe(str(audio), language=lang, task="translate" if lang == "ja" else "transcribe", vad_filter=True)
-        segments = list(segments)
+        duration_total = max(float(info.duration or 0), 0.001)
+        collected = []
+        for seg in segments:
+            collected.append(seg)
+            progress("Beszédfelismerés", min(39, 5 + 34 * seg.end / duration_total), f"Felismert beszéd: {seg.end:.0f} / {duration_total:.0f} mp")
+        segments = collected
+        progress("Fordítómodell", 40, "Beszédfelismerés kész")
         if not segments:
             raise RuntimeError("Nem található beszéd.")
         if info.language not in ("ja", "en"):
@@ -54,12 +69,15 @@ def dub(source, target, lang, reference, gpu, log, profiles=None, sample_start=0
         mid = "Helsinki-NLP/opus-mt-en-hu"
         log("Fordítómodell betöltése...")
         tok = MarianTokenizer.from_pretrained(mid)
-        translator = MarianMTModel.from_pretrained(mid).eval()
+        translator = MarianMTModel.from_pretrained(mid).to(device).eval()
+        progress("Hangmodell", None, "Magyar hangmodell betöltése / letöltése")
         log("Hangmodell betöltése...")
         os.environ["COQUI_TOS_AGREED"] = "1"  # A felhasználó a felületen elfogadta.
         tts = TTS(MODEL).to(device)
         if "hu" not in tts.languages:
             raise RuntimeError("A letöltött modell nem támogatja a magyar nyelvet.")
+        progress("Fordítás és hanggenerálás", 45, f"0 / {len(segments)} szakasz")
+        started = time.monotonic()
         sr = 24000
         # A hangsáv mérete a film hosszával arányos, lemezre írjuk.
         out = d / "dub.wav"
@@ -74,11 +92,14 @@ def dub(source, target, lang, reference, gpu, log, profiles=None, sample_start=0
                     stream.write(np.zeros(n, dtype=np.float32))
                     count -= n
             for i, seg in enumerate(segments):
+                elapsed = time.monotonic() - started
+                remaining = elapsed / i * (len(segments)-i) if i else 0
+                progress("Fordítás és hanggenerálás", 45 + 50*i/len(segments), f"{i} / {len(segments)} szakasz · becsült hátralévő: {remaining/60:.1f} perc" if i else f"0 / {len(segments)} szakasz")
                 start = max(cursor, round(seg.start * sr))
                 end = min(round(total * sr), round(seg.end * sr))
                 if end - start < sr // 4 or not seg.text.strip():
                     continue
-                inputs = tok([seg.text], return_tensors="pt", padding=True, truncation=True)
+                inputs = tok([seg.text], return_tensors="pt", padding=True, truncation=True).to(device)
                 with torch.inference_mode():
                     hu = tok.batch_decode(translator.generate(**inputs, max_new_tokens=256), skip_special_tokens=True)[0]
                 log(f"{i+1}/{len(segments)}: {hu}")
@@ -105,25 +126,27 @@ def dub(source, target, lang, reference, gpu, log, profiles=None, sample_start=0
                 stream.write(data[:end-start])
                 cursor = start + min(len(data), end-start)
             silence(max(0, round(total*sr)-cursor))
+        progress("MKV mentése", None, "Időzített hangsáv és videó egyesítése")
         log("MKV mentése: eredeti és magyar hangsáv...")
         run("-i", source, "-i", out, "-map", "0:v:0", "-map", "0:a:0", "-map", "1:a:0",
             "-c:v", "copy", "-c:a", "aac", "-b:a", "160k",
             "-metadata:s:a:1", "language=hun", "-metadata:s:a:1", "title=AI magyar",
             "-disposition:a:0", "0", "-disposition:a:1", "default", target)
         log("Elkészült: " + str(target))
+        progress("Kész", 100, "A film elkészült.")
 
 def main():
     root = tk.Tk()
     if (ROOT / "app.ico").is_file():
         root.iconbitmap(default=str(ROOT / "app.ico"))
-    root.title("AI Szinkron Fordító – v0.4.2 kísérleti")
-    root.geometry("900x750")
+    root.title("AI Szinkron Fordító – v0.5.0 kísérleti")
+    root.geometry("960x850")
     frame = ttk.Frame(root, padding=16)
     frame.pack(fill="both", expand=True)
     source, target, ref = (tk.StringVar() for _ in range(3))
     profile = tk.StringVar(value=str(ROOT / "Profiles" / "library.json") if (ROOT / "Profiles" / "library.json").exists() else "")
     lang = tk.StringVar(value="en")
-    gpu = tk.BooleanVar(value=True)
+    gpu = tk.StringVar(value="Automatikus")
     acceptance = ROOT / "accepted_terms_v1.txt"
     terms = "AI Szinkron Fordító – hangfelhasználás és modelllicenc v1"
     try:
@@ -142,7 +165,7 @@ def main():
     consent = tk.BooleanVar(value=accepted)
     def field(label, var, choose):
         row = ttk.Frame(frame); row.pack(fill="x", pady=5)
-        ttk.Label(row, text=label, width=23).pack(side="left")
+        ttk.Label(row, text=label, width=29).pack(side="left")
         ttk.Entry(row, textvariable=var).pack(side="left", fill="x", expand=True)
         ttk.Button(row, text="Tallózás", command=lambda: var.set(choose() or var.get())).pack(side="left")
     field("Eredeti film", source, lambda: filedialog.askopenfilename())
@@ -160,13 +183,58 @@ def main():
     ttk.Button(frame, text="Videó hangelemzése / Szinkronhang-adatbázis / Tesztelő", command=lambda: library_dialog(root, ROOT, consent.get(), profile, ref)).pack(anchor="w", pady=5)
     ttk.Label(frame, text="Forrásnyelv").pack(anchor="w")
     ttk.Combobox(frame, textvariable=lang, values=["en","ja"], state="readonly").pack(anchor="w")
-    ttk.Checkbutton(frame, text="GPU használata, ha CUDA futtatókörnyezet telepítve van", variable=gpu).pack(anchor="w")
+    device_row = ttk.Frame(frame); device_row.pack(fill="x", pady=4)
+    ttk.Label(device_row, text="Számítási mód").pack(side="left")
+    ttk.Combobox(device_row, textvariable=gpu, values=["Automatikus","CPU","NVIDIA GPU"], state="readonly", width=18).pack(side="left", padx=8)
+    def gpu_test():
+        try:
+            import torch
+            import ctranslate2
+            if not torch.cuda.is_available():
+                raise RuntimeError("CUDA nem érhető el. A GPU telepítése gombbal telepíthető a CUDA-s környezet.")
+            torch.zeros(1, device="cuda")
+            if ctranslate2.get_cuda_device_count() < 1:
+                raise RuntimeError("A Whisper CUDA eszköze nem érhető el.")
+            messagebox.showinfo("GPU ellenőrzése", torch.cuda.get_device_name(0) + "\nPyTorch CUDA: " + str(torch.version.cuda) + "\nCTranslate2 GPU elérhető.", parent=root)
+        except Exception as exc:
+            messagebox.showerror("GPU ellenőrzése", str(exc), parent=root)
+    ttk.Button(device_row, text="GPU ellenőrzése", command=gpu_test).pack(side="left", padx=4)
+    def install_gpu():
+        if str(button["state"]) == "disabled":
+            return
+        if messagebox.askyesno("GPU telepítése", "A CUDA-s PyTorch több GB letöltést igényelhet. A program bezárul, majd a grafikus indító telepíti a GPU csomagot. Folytatod?", parent=root):
+            exe = ROOT / "AI_Szinkron_Fordito.exe"
+            if not exe.is_file():
+                messagebox.showerror("Hiba", "Nem található a grafikus indító."); return
+            subprocess.Popen([str(exe), "--gpu"], cwd=ROOT, creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+            root.destroy()
+    ttk.Button(device_row, text="GPU telepítése", command=install_gpu).pack(side="left", padx=4)
+    stage_text = tk.StringVar(value="Feldolgozásra vár")
+    detail_text = tk.StringVar(value="")
+    percent_text = tk.StringVar(value="0%")
+    ttk.Label(frame, textvariable=stage_text, font=("Segoe UI", 11, "bold")).pack(anchor="w")
+    ttk.Label(frame, text="Hang → Beszédfelismerés → Fordítás → Hanggenerálás → Mentés").pack(anchor="w")
+    progress_row = ttk.Frame(frame); progress_row.pack(fill="x", pady=4)
+    progress_bar = ttk.Progressbar(progress_row, maximum=100, mode="determinate"); progress_bar.pack(side="left", fill="x", expand=True)
+    ttk.Label(progress_row, textvariable=percent_text, width=9).pack(side="left")
+    ttk.Label(frame, textvariable=detail_text).pack(anchor="w")
     ttk.Label(frame, text="Kísérleti: a magyar sáv csak beszédet tartalmaz; az eredeti hangsáv külön megmarad.", wraplength=740).pack(anchor="w")
     logbox = tk.Text(frame, height=12); logbox.pack(fill="both", expand=True)
     messages = queue.Queue()
     def poll():
         while not messages.empty():
             kind, msg = messages.get()
+            if kind == "progress":
+                stage, pct, detail = msg
+                stage_text.set(stage); detail_text.set(detail)
+                progress_bar.stop()
+                if pct is None:
+                    progress_bar.config(mode="indeterminate"); progress_bar.start(12); percent_text.set("Dolgozik")
+                else:
+                    progress_bar.config(mode="determinate", value=pct); percent_text.set(f"{pct:.0f}%")
+                continue
+            if kind == "error":
+                progress_bar.stop(); stage_text.set("Hiba"); percent_text.set("Hiba")
             logbox.insert("end", msg+"\n"); logbox.see("end")
             if kind == "done": button.config(state="normal")
         root.after(100,poll)
@@ -194,8 +262,8 @@ def main():
             messagebox.showerror("Profilhiba", str(e)); return
         button.config(state="disabled")
         def worker():
-            try: dub(s,t,l,r,g,lambda x:messages.put(("log",x)),profiles,a,duration)
-            except Exception as e: messages.put(("log","Hiba: "+str(e)))
+            try: dub(s,t,l,r,g,lambda x:messages.put(("log",x)),profiles,a,duration,lambda stage,pct,detail:messages.put(("progress",(stage,pct,detail))))
+            except Exception as e: messages.put(("error","Hiba: "+str(e)))
             finally: messages.put(("done","Feldolgozás vége."))
         threading.Thread(target=worker,daemon=True).start()
     button = ttk.Button(frame,text="Szinkronizálás indítása",command=start); button.pack(pady=8)
