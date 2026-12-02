@@ -7,6 +7,8 @@ import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 import queue
 import wave
+import json
+from profiles import choose_reference, profile_dialog
 
 ROOT = pathlib.Path(os.environ.get("LOCALAPPDATA", str(pathlib.Path.home()))) / "AI_Szinkron"
 ROOT.mkdir(parents=True, exist_ok=True)
@@ -17,7 +19,7 @@ MODEL = "tts_models/multilingual/multi-dataset/xtts_v2"
 def run(*args):
     subprocess.run(["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y", *map(str,args)], check=True)
 
-def dub(source, target, lang, reference, gpu, log):
+def dub(source, target, lang, reference, gpu, log, profiles=None):
     import torch
     import numpy as np
     import soundfile as sf
@@ -32,18 +34,19 @@ def dub(source, target, lang, reference, gpu, log):
         run("-i", source, "-map", "0:a:0", "-ac", "1", "-ar", "16000", audio)
         log("Beszédfelismerés...")
         whisper = WhisperModel("small", device="cpu", compute_type="int8")
-        segments, info = whisper.transcribe(str(audio), language=lang, vad_filter=True)
+        segments, info = whisper.transcribe(str(audio), language=lang, task="translate" if lang == "ja" else "transcribe", vad_filter=True)
         segments = list(segments)
         if not segments:
             raise RuntimeError("Nem található beszéd.")
         if info.language not in ("ja", "en"):
             raise RuntimeError("Csak angol és japán bemenet támogatott.")
         del whisper
-        mid = "Helsinki-NLP/opus-mt-" + info.language + "-hu"
+        mid = "Helsinki-NLP/opus-mt-en-hu"
         log("Fordítómodell betöltése...")
         tok = MarianTokenizer.from_pretrained(mid)
         translator = MarianMTModel.from_pretrained(mid).eval()
         log("Hangmodell betöltése...")
+        os.environ["COQUI_TOS_AGREED"] = "1"  # A felhasználó a felületen elfogadta.
         tts = TTS(MODEL).to(device)
         if "hu" not in tts.languages:
             raise RuntimeError("A letöltött modell nem támogatja a magyar nyelvet.")
@@ -71,11 +74,14 @@ def dub(source, target, lang, reference, gpu, log):
                 log(f"{i+1}/{len(segments)}: {hu}")
                 if not hu.strip():
                     continue
-                if reference:
+                matched = choose_reference(profiles, str(audio), seg.start, seg.end) if profiles else None
+                if matched:
+                    sample = matched
+                elif reference:
                     sample = reference
                 else:
                     # Az adott beszédszakasz hangja: nem garantáltan tiszta vagy egyetlen beszélő.
-                    duration = min(12, max(3, seg.end-seg.start))
+                    duration = min(12, seg.end-seg.start)
                     run("-ss", max(0, seg.start), "-i", audio, "-t", duration, "-ar", "24000", ref)
                     sample = str(ref)
                 raw = d / "line.wav"
@@ -84,6 +90,8 @@ def dub(source, target, lang, reference, gpu, log):
                 length = sf.info(raw).duration
                 slot = (end-start)/sr
                 ratio = max(0.5, min(2.0, length/slot))
+                if length / ratio > slot + 0.1:
+                    log("Figyelem: a magyar mondat hosszabb az eredeti időablaknál.")
                 run("-i", raw, "-af", f"atempo={ratio}", "-ar", sr, "-ac", 1, fitted)
                 data, _ = sf.read(fitted, dtype="float32")
                 silence(start-cursor)
@@ -99,11 +107,12 @@ def dub(source, target, lang, reference, gpu, log):
 
 def main():
     root = tk.Tk()
-    root.title("AI Szinkron Fordító – v0.1.0 kísérleti")
-    root.geometry("800x550")
+    root.title("AI Szinkron Fordító – v0.2.0 kísérleti")
+    root.geometry("850x650")
     frame = ttk.Frame(root, padding=16)
     frame.pack(fill="both", expand=True)
     source, target, ref = (tk.StringVar() for _ in range(3))
+    profile = tk.StringVar()
     lang = tk.StringVar(value="en")
     gpu = tk.BooleanVar(value=True)
     consent = tk.BooleanVar()
@@ -115,6 +124,8 @@ def main():
     field("Eredeti film", source, lambda: filedialog.askopenfilename())
     field("Kimeneti MKV", target, lambda: filedialog.asksaveasfilename(defaultextension=".mkv"))
     field("Magyar hangminta (opció)", ref, lambda: filedialog.askopenfilename(filetypes=[("Hang", "*.wav *.mp3 *.flac")]))
+    field("Hangprofil gyűjtemény", profile, lambda: filedialog.askopenfilename(filetypes=[("Profil", "*.json")]))
+    ttk.Button(frame, text="Magyar hangprofil készítése két filmből", command=lambda: profile_dialog(root, ROOT, consent.get(), profile)).pack(anchor="w")
     ttk.Label(frame, text="Forrásnyelv").pack(anchor="w")
     ttk.Combobox(frame, textvariable=lang, values=["en","ja"], state="readonly").pack(anchor="w")
     ttk.Checkbutton(frame, text="GPU használata, ha elérhető", variable=gpu).pack(anchor="w")
@@ -134,9 +145,14 @@ def main():
             messagebox.showerror("Hiba", "Ellenőrizd a filmfájlt, a külön MKV kimenetet, a hangmintát és az engedélyt."); return
         if pathlib.Path(t).exists() and not messagebox.askyesno("Felülírás", "Felülírható a kimenet?"): return
         l,g = lang.get(),gpu.get()
+        selected_profile = profile.get()
+        try:
+            profiles = json.loads(pathlib.Path(selected_profile).read_text(encoding="utf-8")) if selected_profile else None
+        except Exception as e:
+            messagebox.showerror("Profilhiba", str(e)); return
         button.config(state="disabled")
         def worker():
-            try: dub(s,t,l,r,g,lambda x:messages.put(("log",x)))
+            try: dub(s,t,l,r,g,lambda x:messages.put(("log",x)),profiles)
             except Exception as e: messages.put(("log","Hiba: "+str(e)))
             finally: messages.put(("done","Feldolgozás vége."))
         threading.Thread(target=worker,daemon=True).start()
