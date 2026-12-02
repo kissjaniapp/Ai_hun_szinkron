@@ -16,6 +16,7 @@ from types import SimpleNamespace
 from profiles import choose_reference, profile_dialog
 from voice_library import library_dialog
 from timing import speech_window, tempo_plan, equivalent_candidates
+from audio_mix import separate, mix_soundtrack
 
 ROOT = pathlib.Path(os.environ.get("AI_SZINKRON_ROOT", str(pathlib.Path(os.environ.get("LOCALAPPDATA", str(pathlib.Path.home()))) / "AI_Szinkron")))
 CACHE = ROOT / "Cache"
@@ -51,8 +52,12 @@ def dub(source, target, lang, reference, gpu, log, profiles=None, sample_start=0
             if sf.info(prepared).duration < 6:
                 raise ValueError("A kiválasztott magyar hangmintának legalább 6 másodpercesnek kell lennie.")
             reference = str(prepared)
+        stereo = d / "original.wav"
+        run("-i", source, "-map", "0:a:0", "-vn", "-ac", "2", "-ar", "44100", stereo)
+        progress("Beszéd és háttér elkülönítése", None, "Demucs modell betöltése")
+        vocals, background = separate(stereo, d, device, log, lambda f: progress("Beszéd és háttér elkülönítése", 5+25*f, f"{f*100:.0f}%"))
         audio = d / "input.wav"
-        run("-i", source, "-map", "0:a:0", "-ac", "1", "-ar", "16000", audio)
+        run("-i", vocals, "-ac", "1", "-ar", "16000", audio)
         log("Beszédfelismerés...")
         progress("Beszédfelismerés", None, "Whisper modell betöltése / letöltése")
         # CTranslate2 needs CUDA 12 cuBLAS and cuDNN 9, provided by compatible PyTorch wheels on Windows.
@@ -62,7 +67,7 @@ def dub(source, target, lang, reference, gpu, log, profiles=None, sample_start=0
         collected = []
         for seg in segments:
             collected.append(seg)
-            progress("Beszédfelismerés", min(39, 5 + 34 * seg.end / duration_total), f"Felismert beszéd: {seg.end:.0f} / {duration_total:.0f} mp")
+            progress("Beszédfelismerés", min(39, 30 + 9 * seg.end / duration_total), f"Felismert beszéd: {seg.end:.0f} / {duration_total:.0f} mp")
         segments = collected
         if preview and segments:
             # Score candidate 30-second windows by recognized speech coverage.
@@ -80,6 +85,13 @@ def dub(source, target, lang, reference, gpu, log, profiles=None, sample_start=0
             clip = d / "preview_input.wav"
             run("-ss",begin,"-i",audio,"-t",width,"-ac",1,"-ar",16000,clip)
             audio = clip
+            for name, original in [("stereo", stereo), ("background", background)]:
+                cropped = d / (name+"_preview.wav")
+                run("-ss",begin,"-i",original,"-t",width,"-ac",2,"-ar",44100,cropped)
+                if name == "stereo":
+                    stereo = cropped
+                else:
+                    background = cropped
             # Keep entire sentences inside the selected window, prefer those with most overlap.
             segments = [SimpleNamespace(start=max(0.0,x.start-begin),end=min(width,x.end-begin),text=x.text) for x in segments if x.start>=begin-0.01 and x.end<=finish+0.01]
             if not segments:
@@ -107,6 +119,7 @@ def dub(source, target, lang, reference, gpu, log, profiles=None, sample_start=0
         out = d / "dub.wav"
         ref = d / "ref.wav"
         cursor = 0
+        replaced_intervals = []
         with wave.open(str(audio), "rb") as wav:
             total = wav.getnframes() / wav.getframerate()
         with sf.SoundFile(out, mode="w", samplerate=sr, channels=1, subtype="PCM_16") as stream:
@@ -168,15 +181,20 @@ def dub(source, target, lang, reference, gpu, log, profiles=None, sample_start=0
                 silence(start-cursor)
                 stream.write(data)
                 cursor = start + len(data)
+                replaced_intervals.append((seg.start, seg.end))
             silence(max(0, round(total*sr)-cursor))
+        progress("Háttérzene és effektek visszakeverése", None, "Sztereó magyar hangsáv készítése")
+        speech441 = d / "speech441.wav"
+        mixed = d / "mixed.wav"
+        run("-i",out,"-ac",2,"-ar",44100,speech441)
+        mix_soundtrack(stereo, background, speech441, replaced_intervals, mixed)
         if preview:
-            # Keep the requested preview length; if the last line overruns, report and preserve it.
-            shutil.copyfile(out, target)
+            shutil.copyfile(mixed, target)
             progress("Kész", 100, "Próbaszinkron elkészült; lejátszható.")
             return
         progress("MKV mentése", None, "Időzített hangsáv és videó egyesítése")
         log("MKV mentése: eredeti és magyar hangsáv...")
-        run("-i", source, "-i", out, "-map", "0:v:0", "-map", "0:a:0", "-map", "1:a:0",
+        run("-i", source, "-i", mixed, "-map", "0:v:0", "-map", "0:a:0", "-map", "1:a:0",
             "-c:v", "copy", "-c:a:0", "copy", "-c:a:1", "aac", "-b:a:1", "160k",
             "-metadata:s:a:1", "language=hun", "-metadata:s:a:1", "title=AI magyar",
             "-disposition:a:0", "0", "-disposition:a:1", "default", target)
@@ -187,7 +205,7 @@ def main():
     root = tk.Tk()
     if (ROOT / "app.ico").is_file():
         root.iconbitmap(default=str(ROOT / "app.ico"))
-    root.title("AI Szinkron Fordító – v0.6.0 kísérleti")
+    root.title("AI Szinkron Fordító – v0.6.1 kísérleti")
     root.geometry("960x850")
     frame = ttk.Frame(root, padding=16)
     frame.pack(fill="both", expand=True)
@@ -270,12 +288,12 @@ def main():
     detail_text = tk.StringVar(value="")
     percent_text = tk.StringVar(value="0%")
     ttk.Label(frame, textvariable=stage_text, font=("Segoe UI", 11, "bold")).pack(anchor="w")
-    ttk.Label(frame, text="Hang → Beszédfelismerés → Fordítás → Hanggenerálás → Mentés").pack(anchor="w")
+    ttk.Label(frame, text="Hang → Szétválasztás → Beszédfelismerés → Fordítás → Hanggenerálás → Keverés → Mentés").pack(anchor="w")
     progress_row = ttk.Frame(frame); progress_row.pack(fill="x", pady=4)
     progress_bar = ttk.Progressbar(progress_row, maximum=100, mode="determinate"); progress_bar.pack(side="left", fill="x", expand=True)
     ttk.Label(progress_row, textvariable=percent_text, width=9).pack(side="left")
     ttk.Label(frame, textvariable=detail_text).pack(anchor="w")
-    ttk.Label(frame, text="Kísérleti: a magyar sáv csak beszédet tartalmaz; az eredeti hangsáv külön megmarad.", wraplength=740).pack(anchor="w")
+    ttk.Label(frame, text="Kísérleti: beszédcsere, háttérzene és effektek visszakeverése; eredeti hangsáv megmarad.", wraplength=740).pack(anchor="w")
     logbox = tk.Text(frame, height=12); logbox.pack(fill="both", expand=True)
     messages = queue.Queue()
     def poll():
