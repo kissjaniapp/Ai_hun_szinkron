@@ -22,7 +22,7 @@ MODEL = "tts_models/multilingual/multi-dataset/xtts_v2"
 def run(*args):
     subprocess.run(["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y", *map(str,args)], check=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
-def dub(source, target, lang, reference, gpu, log, profiles=None):
+def dub(source, target, lang, reference, gpu, log, profiles=None, sample_start=0, sample_duration=30):
     import torch
     import numpy as np
     import soundfile as sf
@@ -33,6 +33,13 @@ def dub(source, target, lang, reference, gpu, log, profiles=None):
     log("Eszköz: " + device)
     with tempfile.TemporaryDirectory(prefix="dub-", dir=CACHE) as folder:
         d = pathlib.Path(folder)
+        if reference:
+            log("Magyar hangminta kinyerése hang- vagy videófájlból...")
+            prepared = d / "reference.wav"
+            run("-ss", sample_start, "-i", reference, "-t", sample_duration, "-map", "0:a:0", "-vn", "-ac", "1", "-ar", "24000", prepared)
+            if sf.info(prepared).duration < 6:
+                raise ValueError("A kiválasztott magyar hangmintának legalább 6 másodpercesnek kell lennie.")
+            reference = str(prepared)
         audio = d / "input.wav"
         run("-i", source, "-map", "0:a:0", "-ac", "1", "-ar", "16000", audio)
         log("Beszédfelismerés...")
@@ -110,7 +117,7 @@ def main():
     if (ROOT / "app.ico").is_file():
         root.iconbitmap(default=str(ROOT / "app.ico"))
     root.title("AI Szinkron Fordító – v0.4.2 kísérleti")
-    root.geometry("900x700")
+    root.geometry("900x750")
     frame = ttk.Frame(root, padding=16)
     frame.pack(fill="both", expand=True)
     source, target, ref = (tk.StringVar() for _ in range(3))
@@ -125,7 +132,14 @@ def main():
         ttk.Button(row, text="Tallózás", command=lambda: var.set(choose() or var.get())).pack(side="left")
     field("Eredeti film", source, lambda: filedialog.askopenfilename())
     field("Kimeneti MKV", target, lambda: filedialog.asksaveasfilename(defaultextension=".mkv"))
-    field("Magyar hangminta (opció)", ref, lambda: filedialog.askopenfilename(filetypes=[("Hang", "*.wav *.mp3 *.flac")]))
+    field("Magyar hangminta / videó", ref, lambda: filedialog.askopenfilename(filetypes=[("Hang és videó", "*.wav *.mp3 *.flac *.m4a *.aac *.ogg *.ac3 *.mp4 *.mkv *.avi *.mov *.webm *.m4v *.ts"), ("Minden fájl", "*.*")]))
+    sample_start = tk.StringVar(value="0")
+    sample_duration = tk.StringVar(value="30")
+    sample_row = ttk.Frame(frame); sample_row.pack(fill="x", pady=4)
+    ttk.Label(sample_row, text="Minta kezdete (mp)").pack(side="left")
+    ttk.Entry(sample_row, textvariable=sample_start, width=8).pack(side="left", padx=5)
+    ttk.Label(sample_row, text="Hossz (6–60 mp)").pack(side="left")
+    ttk.Entry(sample_row, textvariable=sample_duration, width=8).pack(side="left", padx=5)
     field("Hangprofil gyűjtemény", profile, lambda: filedialog.askopenfilename(filetypes=[("Profil", "*.json")]))
     ttk.Button(frame, text="Magyar hangprofil készítése két filmből", command=lambda: profile_dialog(root, ROOT, consent.get(), profile)).pack(anchor="w")
     ttk.Button(frame, text="Videó hangelemzése / Szinkronhang-adatbázis / Tesztelő", command=lambda: library_dialog(root, ROOT, consent.get(), profile, ref)).pack(anchor="w", pady=5)
@@ -151,7 +165,14 @@ def main():
         selected_profile = profile.get()
         try:
             profiles = json.loads(pathlib.Path(selected_profile).read_text(encoding="utf-8")) if selected_profile else None
+            a = float(sample_start.get().replace(",", "."))
+            duration = float(sample_duration.get().replace(",", "."))
+            import math
+            if not math.isfinite(a) or not math.isfinite(duration) or a < 0 or not 6 <= duration <= 60:
+                raise ValueError("A minta kezdete nem lehet negatív, hossza 6–60 másodperc legyen.")
             if not r and profiles:
+                a = 0
+                duration = 60
                 r = profiles.get("voices", {}).get(profiles.get("default"), "")
             if not r or not pathlib.Path(r).is_file():
                 raise ValueError("Válassz alapértelmezett magyar hangot vagy adj meg magyar hangmintát.")
@@ -159,7 +180,7 @@ def main():
             messagebox.showerror("Profilhiba", str(e)); return
         button.config(state="disabled")
         def worker():
-            try: dub(s,t,l,r,g,lambda x:messages.put(("log",x)),profiles)
+            try: dub(s,t,l,r,g,lambda x:messages.put(("log",x)),profiles,a,duration)
             except Exception as e: messages.put(("log","Hiba: "+str(e)))
             finally: messages.put(("done","Feldolgozás vége."))
         threading.Thread(target=worker,daemon=True).start()
