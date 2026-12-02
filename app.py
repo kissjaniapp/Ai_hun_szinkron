@@ -10,6 +10,9 @@ import wave
 import json
 import time
 import sys
+import winsound
+import shutil
+from types import SimpleNamespace
 from profiles import choose_reference, profile_dialog
 from voice_library import library_dialog
 from timing import speech_window, tempo_plan, equivalent_candidates
@@ -25,7 +28,7 @@ MODEL = "tts_models/multilingual/multi-dataset/xtts_v2"
 def run(*args):
     subprocess.run(["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y", *map(str,args)], check=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
-def dub(source, target, lang, reference, gpu, log, profiles=None, sample_start=0, sample_duration=30, progress=lambda stage, pct, detail: None):
+def dub(source, target, lang, reference, gpu, log, profiles=None, sample_start=0, sample_duration=30, progress=lambda stage, pct, detail: None, preview=False):
     import torch
     import numpy as np
     import soundfile as sf
@@ -61,6 +64,26 @@ def dub(source, target, lang, reference, gpu, log, profiles=None, sample_start=0
             collected.append(seg)
             progress("Beszédfelismerés", min(39, 5 + 34 * seg.end / duration_total), f"Felismert beszéd: {seg.end:.0f} / {duration_total:.0f} mp")
         segments = collected
+        if preview and segments:
+            # Score candidate 30-second windows by recognized speech coverage.
+            width = min(30.0, duration_total)
+            last = max(0.0, duration_total-width)
+            candidates = {0.0, last}
+            for seg in segments:
+                candidates.add(max(0.0,min(last,seg.start)))
+                candidates.add(max(0.0,min(last,seg.end-width)))
+            def score(t):
+                return sum(max(0.0,min(t+width,x.end)-max(t,x.start)) for x in segments)
+            begin = max(sorted(candidates), key=score)
+            finish = begin+width
+            log(f"Próbaszinkron: {begin:.1f}–{finish:.1f} mp (legtöbb felismert beszéd).")
+            clip = d / "preview_input.wav"
+            run("-ss",begin,"-i",audio,"-t",width,"-ac",1,"-ar",16000,clip)
+            audio = clip
+            # Keep entire sentences inside the selected window, prefer those with most overlap.
+            segments = [SimpleNamespace(start=max(0.0,x.start-begin),end=min(width,x.end-begin),text=x.text) for x in segments if x.start>=begin-0.01 and x.end<=finish+0.01]
+            if not segments:
+                raise RuntimeError("A próbaablakban nincs teljes beszédszakasz.")
         progress("Fordítómodell", 40, "Beszédfelismerés kész")
         if not segments:
             raise RuntimeError("Nem található beszéd.")
@@ -146,6 +169,11 @@ def dub(source, target, lang, reference, gpu, log, profiles=None, sample_start=0
                 stream.write(data)
                 cursor = start + len(data)
             silence(max(0, round(total*sr)-cursor))
+        if preview:
+            # Keep the requested preview length; if the last line overruns, report and preserve it.
+            shutil.copyfile(out, target)
+            progress("Kész", 100, "Próbaszinkron elkészült; lejátszható.")
+            return
         progress("MKV mentése", None, "Időzített hangsáv és videó egyesítése")
         log("MKV mentése: eredeti és magyar hangsáv...")
         run("-i", source, "-i", out, "-map", "0:v:0", "-map", "0:a:0", "-map", "1:a:0",
@@ -159,7 +187,7 @@ def main():
     root = tk.Tk()
     if (ROOT / "app.ico").is_file():
         root.iconbitmap(default=str(ROOT / "app.ico"))
-    root.title("AI Szinkron Fordító – v0.5.3 kísérleti")
+    root.title("AI Szinkron Fordító – v0.6.0 kísérleti")
     root.geometry("960x850")
     frame = ttk.Frame(root, padding=16)
     frame.pack(fill="both", expand=True)
@@ -193,9 +221,9 @@ def main():
     sample_start = tk.StringVar(value="0")
     sample_duration = tk.StringVar(value="30")
     sample_row = ttk.Frame(frame); sample_row.pack(fill="x", pady=4)
-    ttk.Label(sample_row, text="Minta kezdete (mp)").pack(side="left")
+    ttk.Label(sample_row, text="Referencia kezdete (mp)").pack(side="left")
     ttk.Entry(sample_row, textvariable=sample_start, width=8).pack(side="left", padx=5)
-    ttk.Label(sample_row, text="Hossz (6–60 mp)").pack(side="left")
+    ttk.Label(sample_row, text="Referencia hossza (6–60 mp)").pack(side="left")
     ttk.Entry(sample_row, textvariable=sample_duration, width=8).pack(side="left", padx=5)
     def choose_output():
         initial = pathlib.Path(source.get()).stem + "_magyar.mkv" if source.get() else "szinkronizalt.mkv"
@@ -265,13 +293,22 @@ def main():
             if kind == "error":
                 progress_bar.stop(); stage_text.set("Hiba"); percent_text.set("Hiba")
             logbox.insert("end", msg+"\n"); logbox.see("end")
-            if kind == "done": button.config(state="normal")
+            if kind == "done":
+                button.config(state="normal")
+                preview_button.config(state="normal")
+                play_button.config(state="normal" if preview_file.is_file() else "disabled")
         root.after(100,poll)
-    def start():
+    preview_file = CACHE / "probaszinkron.wav"
+    def play_preview():
+        if preview_file.is_file():
+            winsound.PlaySound(str(preview_file), winsound.SND_FILENAME | winsound.SND_ASYNC)
+    def start(preview=False):
         s,t,r = source.get(),target.get(),ref.get()
-        if not consent.get() or not pathlib.Path(s).is_file() or not t.lower().endswith(".mkv") or pathlib.Path(s).resolve()==pathlib.Path(t).resolve() or (r and not pathlib.Path(r).is_file()):
+        if preview:
+            t = str(preview_file)
+        if not consent.get() or not pathlib.Path(s).is_file() or (not preview and not t.lower().endswith(".mkv")) or pathlib.Path(s).resolve()==pathlib.Path(t).resolve() or (r and not pathlib.Path(r).is_file()):
             messagebox.showerror("Hiba", "Ellenőrizd a filmfájlt, a külön MKV kimenetet, a hangmintát és az engedélyt."); return
-        if pathlib.Path(t).exists() and not messagebox.askyesno("Felülírás", "Felülírható a kimenet?"): return
+        if not preview and pathlib.Path(t).exists() and not messagebox.askyesno("Felülírás", "Felülírható a kimenet?"): return
         l,g = lang.get(),gpu.get()
         selected_profile = profile.get()
         try:
@@ -289,13 +326,22 @@ def main():
                 raise ValueError("Válassz alapértelmezett magyar hangot vagy adj meg magyar hangmintát.")
         except Exception as e:
             messagebox.showerror("Profilhiba", str(e)); return
+        winsound.PlaySound(None,0)
         button.config(state="disabled")
+        preview_button.config(state="disabled")
+        play_button.config(state="disabled")
+        if preview:
+            preview_file.unlink(missing_ok=True)
         def worker():
-            try: dub(s,t,l,r,g,lambda x:messages.put(("log",x)),profiles,a,duration,lambda stage,pct,detail:messages.put(("progress",(stage,pct,detail))))
+            try: dub(s,t,l,r,g,lambda x:messages.put(("log",x)),profiles,a,duration,lambda stage,pct,detail:messages.put(("progress",(stage,pct,detail))),preview=preview)
             except Exception as e: messages.put(("error","Hiba: "+str(e)))
             finally: messages.put(("done","Feldolgozás vége."))
         threading.Thread(target=worker,daemon=True).start()
-    button = ttk.Button(frame,text="Szinkronizálás indítása",command=start); button.pack(pady=8)
+    actions = ttk.Frame(frame); actions.pack(pady=8)
+    preview_button = ttk.Button(actions,text="Minta (30 mp)",command=lambda:start(True)); preview_button.pack(side="left",padx=5)
+    play_button = ttk.Button(actions,text="Minta lejátszása",command=play_preview,state="disabled"); play_button.pack(side="left",padx=5)
+    ttk.Button(actions,text="Leállítás (lejátszás)",command=lambda:winsound.PlaySound(None,0)).pack(side="left",padx=5)
+    button = ttk.Button(actions,text="Teljes videó szinkronizálása",command=start); button.pack(side="left",padx=5)
     poll(); root.mainloop()
 
 if __name__ == "__main__":
