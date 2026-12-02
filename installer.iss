@@ -1,14 +1,17 @@
 [Setup]
+SetupIconFile=assets\app.ico
+UninstallDisplayIcon={app}\AI_Szinkron_Fordito.exe
 AppName=AI Szinkron Fordito
-AppVersion=0.4.1
+AppVersion=0.4.2
 DefaultDirName=D:\Ai_szinkron_program
 DefaultGroupName=AI Szinkron Fordito
 PrivilegesRequired=lowest
 OutputDir=dist
-OutputBaseFilename=AI_Szinkron_Fordito_v0.4.1_Setup
+OutputBaseFilename=AI_Szinkron_Fordito_v0.4.2_Setup
 Compression=lzma2
 SolidCompression=yes
 [Files]
+Source: "assets\app.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "voice_library.py"; DestDir: "{app}"; Flags: ignoreversion
 Source: "dist-launcher\AI_Szinkron_Fordito.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "Runtime\*"; DestDir: "{app}\Runtime"; Flags: ignoreversion recursesubdirs createallsubdirs
