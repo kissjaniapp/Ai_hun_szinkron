@@ -10,14 +10,16 @@ import wave
 import json
 from profiles import choose_reference, profile_dialog
 
-ROOT = pathlib.Path(os.environ.get("LOCALAPPDATA", str(pathlib.Path.home()))) / "AI_Szinkron"
+ROOT = pathlib.Path(os.environ.get("AI_SZINKRON_ROOT", str(pathlib.Path(os.environ.get("LOCALAPPDATA", str(pathlib.Path.home()))) / "AI_Szinkron")))
+CACHE = ROOT / "Cache"
+CACHE.mkdir(parents=True, exist_ok=True)
 ROOT.mkdir(parents=True, exist_ok=True)
 os.environ.setdefault("HF_HOME", str(ROOT / "models"))
 os.environ.setdefault("TTS_HOME", str(ROOT / "models"))
 MODEL = "tts_models/multilingual/multi-dataset/xtts_v2"
 
 def run(*args):
-    subprocess.run(["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y", *map(str,args)], check=True)
+    subprocess.run(["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y", *map(str,args)], check=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
 def dub(source, target, lang, reference, gpu, log, profiles=None):
     import torch
@@ -28,7 +30,7 @@ def dub(source, target, lang, reference, gpu, log, profiles=None):
     from TTS.api import TTS
     device = "cuda" if gpu and torch.cuda.is_available() else "cpu"
     log("Eszköz: " + device)
-    with tempfile.TemporaryDirectory(prefix="dub-", dir=ROOT) as folder:
+    with tempfile.TemporaryDirectory(prefix="dub-", dir=CACHE) as folder:
         d = pathlib.Path(folder)
         audio = d / "input.wav"
         run("-i", source, "-map", "0:a:0", "-ac", "1", "-ar", "16000", audio)
@@ -107,7 +109,7 @@ def dub(source, target, lang, reference, gpu, log, profiles=None):
 
 def main():
     root = tk.Tk()
-    root.title("AI Szinkron Fordító – v0.2.0 kísérleti")
+    root.title("AI Szinkron Fordító – v0.3.0 kísérleti")
     root.geometry("850x650")
     frame = ttk.Frame(root, padding=16)
     frame.pack(fill="both", expand=True)
@@ -128,7 +130,7 @@ def main():
     ttk.Button(frame, text="Magyar hangprofil készítése két filmből", command=lambda: profile_dialog(root, ROOT, consent.get(), profile)).pack(anchor="w")
     ttk.Label(frame, text="Forrásnyelv").pack(anchor="w")
     ttk.Combobox(frame, textvariable=lang, values=["en","ja"], state="readonly").pack(anchor="w")
-    ttk.Checkbutton(frame, text="GPU használata, ha elérhető", variable=gpu).pack(anchor="w")
+    ttk.Checkbutton(frame, text="GPU használata, ha CUDA futtatókörnyezet telepítve van", variable=gpu).pack(anchor="w")
     ttk.Checkbutton(frame, text="Jogosult vagyok a hangok felhasználására; elfogadtam a modell licenceit.", variable=consent).pack(anchor="w")
     ttk.Label(frame, text="Kísérleti: a magyar sáv csak beszédet tartalmaz; az eredeti hangsáv külön megmarad.", wraplength=740).pack(anchor="w")
     logbox = tk.Text(frame, height=12); logbox.pack(fill="both", expand=True)
