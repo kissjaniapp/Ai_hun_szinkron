@@ -9,6 +9,7 @@ if not exist ".venv\Scripts\python.exe" (
  .venv\Scripts\python.exe -m pip install torch==2.6.0 torchaudio==2.6.0 --index-url https://download.pytorch.org/whl/cpu || goto fail
 )
 .venv\Scripts\python.exe -m pip install -r requirements.txt || goto fail
+.venv\Scripts\python.exe -m pip install --no-deps resemblyzer==0.1.4 || goto fail
 .venv\Scripts\python.exe app.py
 if errorlevel 1 goto fail
 exit /b 0
