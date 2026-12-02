@@ -149,7 +149,7 @@ def dub(source, target, lang, reference, gpu, log, profiles=None, sample_start=0
         progress("MKV mentése", None, "Időzített hangsáv és videó egyesítése")
         log("MKV mentése: eredeti és magyar hangsáv...")
         run("-i", source, "-i", out, "-map", "0:v:0", "-map", "0:a:0", "-map", "1:a:0",
-            "-c:v", "copy", "-c:a", "aac", "-b:a", "160k",
+            "-c:v", "copy", "-c:a:0", "copy", "-c:a:1", "aac", "-b:a:1", "160k",
             "-metadata:s:a:1", "language=hun", "-metadata:s:a:1", "title=AI magyar",
             "-disposition:a:0", "0", "-disposition:a:1", "default", target)
         log("Elkészült: " + str(target))
@@ -159,7 +159,7 @@ def main():
     root = tk.Tk()
     if (ROOT / "app.ico").is_file():
         root.iconbitmap(default=str(ROOT / "app.ico"))
-    root.title("AI Szinkron Fordító – v0.5.2 kísérleti")
+    root.title("AI Szinkron Fordító – v0.5.3 kísérleti")
     root.geometry("960x850")
     frame = ttk.Frame(root, padding=16)
     frame.pack(fill="both", expand=True)
@@ -185,12 +185,11 @@ def main():
     consent = tk.BooleanVar(value=accepted)
     def field(label, var, choose):
         row = ttk.Frame(frame); row.pack(fill="x", pady=5)
-        ttk.Label(row, text=label, width=29).pack(side="left")
+        ttk.Label(row, text=label, width=34).pack(side="left")
         ttk.Entry(row, textvariable=var).pack(side="left", fill="x", expand=True)
         ttk.Button(row, text="Tallózás", command=lambda: var.set(choose() or var.get())).pack(side="left")
-    field("Eredeti film", source, lambda: filedialog.askopenfilename())
-    field("Kimeneti MKV", target, lambda: filedialog.asksaveasfilename(defaultextension=".mkv"))
-    field("Magyar hangminta / videó", ref, lambda: filedialog.askopenfilename(filetypes=[("Hang és videó", "*.wav *.mp3 *.flac *.m4a *.aac *.ogg *.ac3 *.mp4 *.mkv *.avi *.mov *.webm *.m4v *.ts"), ("Minden fájl", "*.*")]))
+    field("1. Fordítandó videó", source, lambda: filedialog.askopenfilename(filetypes=[("Videó", "*.mp4 *.mkv *.avi *.mov *.webm *.m4v *.ts"), ("Minden fájl", "*.*")]))
+    field("2. Magyar referencia (opció)", ref, lambda: filedialog.askopenfilename(filetypes=[("Hang és videó", "*.wav *.mp3 *.flac *.m4a *.aac *.ogg *.ac3 *.mp4 *.mkv *.avi *.mov *.webm *.m4v *.ts"), ("Minden fájl", "*.*")]))
     sample_start = tk.StringVar(value="0")
     sample_duration = tk.StringVar(value="30")
     sample_row = ttk.Frame(frame); sample_row.pack(fill="x", pady=4)
@@ -198,6 +197,11 @@ def main():
     ttk.Entry(sample_row, textvariable=sample_start, width=8).pack(side="left", padx=5)
     ttk.Label(sample_row, text="Hossz (6–60 mp)").pack(side="left")
     ttk.Entry(sample_row, textvariable=sample_duration, width=8).pack(side="left", padx=5)
+    def choose_output():
+        initial = pathlib.Path(source.get()).stem + "_magyar.mkv" if source.get() else "szinkronizalt.mkv"
+        return filedialog.asksaveasfilename(defaultextension=".mkv", initialfile=initial, filetypes=[("MKV videó", "*.mkv")])
+    field("3. Szinkronizált videó mentése", target, choose_output)
+    ttk.Label(frame, text="A kép változatlan marad: eredeti felbontás, képkockasebesség és videokódolás.").pack(anchor="w", pady=3)
     field("Hangprofil gyűjtemény", profile, lambda: filedialog.askopenfilename(filetypes=[("Profil", "*.json")]))
     ttk.Button(frame, text="Magyar hangprofil készítése két filmből", command=lambda: profile_dialog(root, ROOT, consent.get(), profile)).pack(anchor="w")
     ttk.Button(frame, text="Videó hangelemzése / Szinkronhang-adatbázis / Tesztelő", command=lambda: library_dialog(root, ROOT, consent.get(), profile, ref)).pack(anchor="w", pady=5)
