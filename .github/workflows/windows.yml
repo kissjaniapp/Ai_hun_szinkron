@@ -43,5 +43,5 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         with:
-          name: AI_Szinkron_Fordito_Setup_v0.4.2
+          name: AI_Szinkron_Fordito_Setup_v0.5.0
           path: dist/*.exe
