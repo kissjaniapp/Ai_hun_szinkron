@@ -29,7 +29,7 @@ jobs:
           New-Item -ItemType Directory -Force ffmpeg
           $ff = python -c "import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())"
           Copy-Item $ff ffmpeg/ffmpeg.exe
-          python -c "from PIL import Image; Image.open('assets/app.png').convert('RGBA').save('assets/app.ico', sizes=[(16,16),(24,24),(32,32),(48,48),(64,64),(96,96)])"
+          python -c "from PIL import Image; im=Image.open('assets/app.png').convert('RGBA'); im=im.crop(im.getchannel('A').point(lambda a: 255 if a>35 else 0).getbbox()); im.thumbnail((248,248),Image.Resampling.LANCZOS) if max(im.size)>248 else None; scale=248/max(im.size); im=im.resize((round(im.width*scale),round(im.height*scale)),Image.Resampling.LANCZOS); canvas=Image.new('RGBA',(256,256)); canvas.alpha_composite(im,((256-im.width)//2,(256-im.height)//2)); canvas.save('assets/app.ico',sizes=[(16,16),(24,24),(32,32),(48,48),(64,64),(96,96),(128,128),(256,256)])"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m PyInstaller --noconfirm --onefile --windowed --icon assets/app.ico --name AI_Szinkron_Fordito --distpath dist-launcher launcher.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
