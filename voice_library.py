@@ -58,7 +58,7 @@ def library_dialog(parent, root, consent, profile_var, ref_var):
         if name in db["voices"]:
             messagebox.showerror("Név", "Ez a név már létezik.", parent=window)
             return
-        src = filedialog.askopenfilename(parent=window)
+        src = filedialog.askopenfilename(parent=window, title="Magyar hangminta vagy videó kiválasztása", filetypes=[("Hang és videó", "*.wav *.mp3 *.flac *.m4a *.aac *.ogg *.ac3 *.mp4 *.mkv *.avi *.mov *.webm *.m4v *.ts"), ("Minden fájl", "*.*")])
         if not src:
             return
         start = simpledialog.askfloat("Kezdőpont", "Kezdő idő másodpercben:", initialvalue=0, minvalue=0, parent=window)
@@ -213,7 +213,7 @@ def library_dialog(parent, root, consent, profile_var, ref_var):
     ttk.Button(frame,text="Eredeti hang meghallgatása",command=play_original).pack(anchor="w")
     ttk.Label(frame,text="Magyar szinkronhang").pack(anchor="w")
     voice_box=ttk.Combobox(frame,textvariable=selected_voice,state="readonly");voice_box.pack(fill="x")
-    ttk.Button(frame,text="Új magyar hang hozzáadása",command=add_voice).pack(anchor="w")
+    ttk.Button(frame,text="Új magyar hang hozzáadása hangból vagy videóból",command=add_voice).pack(anchor="w")
     ttk.Button(frame,text="Kijelölt beszélő párosítása",command=pair).pack(anchor="w")
     ttk.Label(frame,text="Alapértelmezett hang ismeretlen beszélőkhöz").pack(anchor="w")
     fallback_box=ttk.Combobox(frame,textvariable=default_voice,state="readonly");fallback_box.pack(fill="x")
