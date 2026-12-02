@@ -1,14 +1,15 @@
 [Setup]
 AppName=AI Szinkron Fordito
-AppVersion=0.3.0
+AppVersion=0.4.0
 DefaultDirName=D:\Ai_szinkron_program
 DefaultGroupName=AI Szinkron Fordito
 PrivilegesRequired=lowest
 OutputDir=dist
-OutputBaseFilename=AI_Szinkron_Fordito_v0.3.0_Setup
+OutputBaseFilename=AI_Szinkron_Fordito_v0.4.0_Setup
 Compression=lzma2
 SolidCompression=yes
 [Files]
+Source: "voice_library.py"; DestDir: "{app}"; Flags: ignoreversion
 Source: "dist-launcher\AI_Szinkron_Fordito.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "Runtime\*"; DestDir: "{app}\Runtime"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "ffmpeg\*"; DestDir: "{app}\ffmpeg"; Flags: ignoreversion recursesubdirs createallsubdirs
