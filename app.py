@@ -159,7 +159,7 @@ def main():
     root = tk.Tk()
     if (ROOT / "app.ico").is_file():
         root.iconbitmap(default=str(ROOT / "app.ico"))
-    root.title("AI Szinkron Fordító – v0.5.1 kísérleti")
+    root.title("AI Szinkron Fordító – v0.5.2 kísérleti")
     root.geometry("960x850")
     frame = ttk.Frame(root, padding=16)
     frame.pack(fill="both", expand=True)
@@ -226,7 +226,12 @@ def main():
             exe = ROOT / "AI_Szinkron_Fordito.exe"
             if not exe.is_file():
                 messagebox.showerror("Hiba", "Nem található a grafikus indító."); return
-            subprocess.Popen([str(exe), "--gpu"], cwd=ROOT, creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+            restart_env = os.environ.copy()
+            for key in list(restart_env):
+                if key.startswith("_PYI_") or key == "_MEIPASS2":
+                    restart_env.pop(key, None)
+            restart_env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+            subprocess.Popen([str(exe), "--gpu"], cwd=ROOT, env=restart_env, creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
             root.destroy()
     ttk.Button(device_row, text="GPU telepítése", command=install_gpu).pack(side="left", padx=4)
     stage_text = tk.StringVar(value="Feldolgozásra vár")
