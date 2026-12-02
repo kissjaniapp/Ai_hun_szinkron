@@ -54,6 +54,19 @@ def work():
     try:
         if not PY.is_file() or not (BASE/"ffmpeg"/"ffmpeg.exe").is_file():
             raise RuntimeError("Hiányos telepítés: Runtime vagy FFmpeg nem található.")
+        global gpu_requested
+        if not gpu_requested:
+            # Detect NVIDIA driver without importing an uninstalled PyTorch.
+            candidates = ["nvidia-smi", str(pathlib.Path(os.environ.get("SystemRoot", "C:\\Windows")) / "System32" / "nvidia-smi.exe"), str(pathlib.Path(os.environ.get("ProgramFiles", "C:\\Program Files")) / "NVIDIA Corporation" / "NVSMI" / "nvidia-smi.exe")]
+            for candidate in candidates:
+                try:
+                    result = subprocess.run([candidate, "--query-gpu=name,driver_version", "--format=csv,noheader"], capture_output=True, text=True, timeout=15, creationflags=subprocess.CREATE_NO_WINDOW)
+                    if result.returncode == 0 and result.stdout.strip():
+                        gpu_requested = True
+                        q.put(("line", "NVIDIA GPU felismerve: " + result.stdout.strip() + "\\n"))
+                        break
+                except (OSError, subprocess.TimeoutExpired):
+                    pass
         marker=RUNTIME / "installed.sha"
         digest=hashlib.sha256(REQ.read_bytes() + b"windows-wheel-v1" + (b"cuda126" if gpu_requested else b"cpu")).hexdigest()
         if not marker.exists() or marker.read_text()!=digest:
