@@ -14,6 +14,12 @@ PY = RUNTIME / "python.exe"
 LOG = BASE / "telepites.log"
 REQ = BASE / "requirements.txt"
 q = queue.Queue()
+gpu_requested = "--gpu" in sys.argv
+mode_file = BASE / "compute_runtime.txt"
+try:
+    gpu_requested = gpu_requested or mode_file.read_text().strip() == "cuda"
+except OSError:
+    pass
 root = tk.Tk()
 root.title("AI Szinkron Fordító – indítás")
 if (BASE / "app.ico").is_file():
@@ -33,6 +39,7 @@ env["HF_HOME"] = str(BASE / "Models")
 env["TTS_HOME"] = str(BASE / "Models")
 env["AI_SZINKRON_ROOT"] = str(BASE)
 env["PYTHONUTF8"] = "1"
+env["PATH"] = str(RUNTIME / "Lib" / "site-packages" / "torch" / "lib") + os.pathsep + env["PATH"]
 env["PIP_DISABLE_PIP_VERSION_CHECK"] = "1"
 def execute(args):
     with subprocess.Popen([str(PY), *args], cwd=BASE, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace", creationflags=subprocess.CREATE_NO_WINDOW) as p:
@@ -48,15 +55,22 @@ def work():
         if not PY.is_file() or not (BASE/"ffmpeg"/"ffmpeg.exe").is_file():
             raise RuntimeError("Hiányos telepítés: Runtime vagy FFmpeg nem található.")
         marker=RUNTIME / "installed.sha"
-        digest=hashlib.sha256(REQ.read_bytes() + b"windows-wheel-v1").hexdigest()
+        digest=hashlib.sha256(REQ.read_bytes() + b"windows-wheel-v1" + (b"cuda126" if gpu_requested else b"cpu")).hexdigest()
         if not marker.exists() or marker.read_text()!=digest:
             q.put(("status","AI-összetevők telepítése (első indítás)…"))
-            execute(["-m","pip","install","--no-cache-dir","torch==2.6.0","torchaudio==2.6.0","--index-url","https://download.pytorch.org/whl/cpu"])
+            if gpu_requested:
+                q.put(("status","NVIDIA CUDA 12.6 futtatókörnyezet telepítése…"))
+                execute(["-m","pip","install","--no-cache-dir","torch==2.6.0+cu126","torchaudio==2.6.0+cu126","--index-url","https://download.pytorch.org/whl/cu126"])
+            else:
+                execute(["-m","pip","install","--no-cache-dir","torch==2.6.0","torchaudio==2.6.0","--index-url","https://download.pytorch.org/whl/cpu"])
             execute(["-m","pip","install","--no-cache-dir","-r",str(REQ)])
             execute(["-m","pip","install","--no-deps","resemblyzer==0.1.4"])
             # Resemblyzer declares the original webrtcvad distribution; the Windows wheel provides the same import.
             execute(["-c","import webrtcvad; webrtcvad.Vad(2)"])
             execute(["-c","import torch, torchaudio, faster_whisper, transformers, TTS, resemblyzer, soundfile"])
+            if gpu_requested:
+                execute(["-c","import torch, ctranslate2; assert torch.cuda.is_available(), \"CUDA not available\"; torch.zeros(1,device=\"cuda\"); assert ctranslate2.get_cuda_device_count()>0; print(torch.cuda.get_device_name(0))"])
+            mode_file.write_text("cuda" if gpu_requested else "cpu")
             marker.write_text(digest)
         q.put(("status","Program indítása…"))
         subprocess.Popen([str(RUNTIME/"pythonw.exe"),str(BASE/"app.py")],cwd=BASE,env=env,creationflags=subprocess.CREATE_NO_WINDOW)
