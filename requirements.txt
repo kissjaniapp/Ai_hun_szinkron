@@ -9,3 +9,4 @@ numpy<2.3
 webrtcvad-wheels==2.0.14.post1
 librosa>=0.11
 scipy>=1.13
+six>=1.16,<2
